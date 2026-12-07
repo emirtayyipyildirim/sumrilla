@@ -1,0 +1,721 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>CANIM BACIM SUMRU</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
+  <style>
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      height: 100dvh;
+      background-color: #03050a;
+      font-family: 'JetBrains Mono', monospace;
+      overflow: hidden;
+      overscroll-behavior: none;
+      touch-action: none;
+      user-select: none;
+    }
+  </style>
+</head>
+<body class="w-screen h-screen overflow-hidden bg-[#03050a]">
+
+  <!-- Tam ekran yüksek çözünürlüklü 3D ASCII sahne tuvali -->
+  <canvas id="asciiCanvas" class="block w-full h-full cursor-grab active:cursor-grabbing"></canvas>
+
+  <script>
+    /**
+     * ============================================================================
+     * CANIM BACIM SUMRU - MOBİL OPTİMİZASYONLU SAF GÖRSEL SAHNE
+     * Yalnızca: Yıldızlı gece gökyüzü, dönen 3D karakter ağaç, hediye paketleri
+     * ve Sumru'ya özel mesaj. Yüksek DPI (Retina) ve 60 FPS akıcılık.
+     * ============================================================================
+     */
+
+    // --- 1. ZAMAN ÇİZELGESİ (Saniye cinsinden akıcı kurgu) ---
+    const TIMELINE = {
+      T_GROUND: [0.0, 0.9],   // Zemin kar ışıltısı
+      T_TRUNK:  [0.4, 1.1],   // Ağaç gövdesi
+      T_TREE:   [1.0, 5.0],   // Ağaç aşağıdan yukarıya büyür
+      T_LIGHTS: [4.8, 8.2],   // Altın spiral ışıklar sarılır
+      T_ORN:    [5.4, 8.6],   // Renkli süsler parlar
+      T_STAR:   [8.2, 9.0],   // Tepedeki altın yıldız açılır
+      T_GIFT:   [8.6, 10.4],  // Kurdeleli hediye paketleri yerleşir
+      T_TEXT:   [10.2, 13.0], // "CANIM BACIM SUMRU" harf harf yazılır
+      T_SUB:    [12.8, 14.4], // "İYİ Kİ VARSIN • MUTLU YILLAR"
+      T_LOOP:   21.5          // Kusursuz döngü süresi
+    };
+
+    const GREETING_MAIN = "CANIM BACIM SUMRU";
+    const GREETING_SUB  = "İYİ Kİ VARSIN • MUTLU YILLAR";
+
+    function clamp(v, min, max) {
+      return Math.max(min, Math.min(max, v));
+    }
+
+    function ramp(t, a, b) {
+      return clamp((t - a) / (b - a), 0, 1);
+    }
+
+    function easeOutCubic(x) {
+      return 1 - Math.pow(1 - x, 3);
+    }
+
+    function easeOutBack(x) {
+      const c1 = 1.70158;
+      const c3 = c1 + 1;
+      return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2);
+    }
+
+    function mulberry32(seed) {
+      return function() {
+        let t = seed += 0x6D2B79F5;
+        t = Math.imul(t ^ (t >>> 15), t | 1);
+        t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+    }
+
+    // --- 2. 3D GEOMETRİ VERİLERİ (YILDIZLAR + AĞAÇ + IŞIKLAR + SÜSLER + HEDİYELER) ---
+    const TIER_SPANS = [
+      { top: 0.00, bot: 0.40, r0: 0.00 },
+      { top: 0.25, bot: 0.70, r0: 0.30 },
+      { top: 0.53, bot: 1.00, r0: 0.33 }
+    ];
+    const TIER_RMAX = [0.29, 0.43, 0.57];
+
+    function tierRadius(k, u) {
+      const { r0 } = TIER_SPANS[k];
+      const exp = k === 0 ? 1.15 : 0.85;
+      return TIER_RMAX[k] * (r0 + (1 - r0) * Math.pow(u, exp));
+    }
+
+    function treeEnvelopeRadius(hq) {
+      let maxR = 0;
+      for (let k = 0; k < TIER_SPANS.length; k++) {
+        const { top, bot } = TIER_SPANS[k];
+        const u = (hq - top) / (bot - top);
+        if (u >= 0 && u <= 1) {
+          maxR = Math.max(maxR, tierRadius(k, u));
+        }
+      }
+      return maxR;
+    }
+
+    const sceneData = {
+      stars: [],
+      ground: [],
+      trunk: [],
+      foliage: [],
+      garland: [],
+      ornaments: [],
+      gifts: []
+    };
+
+    function buildSceneData() {
+      const rand = mulberry32(20261207);
+
+      // Gece gökyüzü yıldızları ve yumuşak kar ışıltıları
+      const starChars = ["✦", "✧", "*", "·", "."];
+      for (let i = 0; i < 210; i++) {
+        const isBrightStar = rand() > 0.72;
+        sceneData.stars.push({
+          nx: rand(),
+          ny: rand() * 0.92,
+          char: isBrightStar ? starChars[Math.floor(rand() * 3)] : starChars[3 + Math.floor(rand() * 2)],
+          phase: rand() * Math.PI * 2,
+          speed: 1.0 + rand() * 2.2,
+          driftY: isBrightStar ? 0.002 + rand() * 0.005 : 0.008 + rand() * 0.015,
+          sway: 0.003 + rand() * 0.008,
+          isGold: rand() > 0.68,
+          alpha: isBrightStar ? 0.55 + rand() * 0.45 : 0.25 + rand() * 0.45
+        });
+      }
+
+      // Ağacın altındaki dairesel kar/yıldız tozu zemini
+      for (let i = 0; i < 520; i++) {
+        const r = Math.sqrt(rand()) * 0.96;
+        const a = rand() * Math.PI * 2;
+        const yOff = (rand() - 0.5) * 0.018;
+        const ch = rand() > 0.80 ? "✦" : (rand() > 0.45 ? "·" : ".");
+        sceneData.ground.push({
+          r, a, yOff, ch,
+          appearThreshold: rand() * 0.85,
+          brightness: 0.35 + rand() * 0.60
+        });
+      }
+
+      // Ağaç gövdesi
+      const trunkChars = ["#", "|", "H", "I", ":"];
+      for (let i = 0; i < 220; i++) {
+        const h = rand();
+        const a = rand() * Math.PI * 2;
+        const r = 0.052 + rand() * 0.018;
+        sceneData.trunk.push({
+          h, a, r,
+          ch: trunkChars[Math.floor(rand() * trunkChars.length)],
+          shadeOffset: rand() * 0.2
+        });
+      }
+
+      // 3 katmanlı 3D ağaç yaprakları ("CANIMBACIMSUMRU" harfleri + çam dokusu)
+      const tierCounts = [980, 1480, 1950];
+      const nameLetters = "CANIMBACIMSUMRU";
+      const foliageSymbols = ["^", "*", "+", "#", ":", "·"];
+
+      for (let k = 0; k < 3; k++) {
+        const { top, bot } = TIER_SPANS[k];
+        const count = tierCounts[k];
+        for (let i = 0; i < count; i++) {
+          const u = Math.pow(rand(), k === 0 ? 0.78 : 0.86);
+          const a = rand() * Math.PI * 2;
+          const hq = top + (bot - top) * u;
+          const lobe = 1.0 + 0.08 * Math.sin(a * 9 + k * 1.7) * (u * u);
+          const shell = 0.80 + 0.20 * Math.sqrt(rand());
+          const r = tierRadius(k, u) * lobe * shell;
+
+          const useLetter = rand() < 0.74;
+          const ch = useLetter
+            ? nameLetters[(i + k * 3) % nameLetters.length]
+            : foliageSymbols[Math.floor(rand() * foliageSymbols.length)];
+
+          let overlapDarken = 1.0;
+          if (k === 1 && hq < 0.39) overlapDarken = 0.68;
+          if (k === 2 && hq < 0.69) overlapDarken = 0.70;
+
+          sceneData.foliage.push({
+            r, a, hq, k, u, ch,
+            overlapDarken,
+            hueShift: (rand() - 0.5) * 16,
+            tipHighlight: shell > 0.965 && u > 0.88
+          });
+        }
+      }
+
+      // Ağacı saran sıcak altın spiral ışıklar
+      const spiralCount = 300;
+      const turns = 6.2;
+      for (let i = 0; i < spiralCount; i++) {
+        const s = i / (spiralCount - 1);
+        const hq = 0.04 + s * 0.93;
+        const a = s * turns * Math.PI * 2;
+        const r = treeEnvelopeRadius(hq) * 1.045;
+        sceneData.garland.push({
+          r, a, hq,
+          growProgress: 1 - s,
+          ch: i % 3 === 0 ? "✦" : (i % 2 === 0 ? "*" : "•"),
+          twinklePhase: rand() * Math.PI * 2,
+          warmth: rand()
+        });
+      }
+
+      // Parıldayan renkli yılbaşı süsleri
+      const ornamentPalette = [
+        { color: "#ff4d6d", glow: "rgba(255, 77, 109, 0.85)" },
+        { color: "#ffd166", glow: "rgba(255, 209, 102, 0.85)" },
+        { color: "#38bdf8", glow: "rgba(56, 189, 248, 0.85)" },
+        { color: "#f472b6", glow: "rgba(244, 114, 182, 0.85)" },
+        { color: "#a78bfa", glow: "rgba(167, 139, 250, 0.85)" }
+      ];
+      const ornamentChars = ["@", "O", "◉", "S", "♥", "✦"];
+
+      for (let i = 0; i < 105; i++) {
+        const hq = 0.10 + Math.pow(rand(), 0.72) * 0.87;
+        const a = rand() * Math.PI * 2;
+        const r = treeEnvelopeRadius(hq) * (0.98 + rand() * 0.06);
+        const pal = ornamentPalette[i % ornamentPalette.length];
+        sceneData.ornaments.push({
+          r, a, hq,
+          palette: pal,
+          ch: ornamentChars[i % ornamentChars.length],
+          popTime: (1 - hq) * 0.75 + rand() * 0.25,
+          pulsePhase: rand() * Math.PI * 2
+        });
+      }
+
+      // Ağaç tabanındaki 3D kurdeleli hediye paketleri
+      const boxConfigs = [
+        { cx: -0.24, cz:  0.16, w: 0.14, h: 0.12, d: 0.13, body: "#ef4444", ribbon: "#fde047", delay: 0.00 },
+        { cx:  0.22, cz:  0.18, w: 0.15, h: 0.13, d: 0.14, body: "#3b82f6", ribbon: "#f8fafc", delay: 0.18 },
+        { cx: -0.10, cz:  0.27, w: 0.11, h: 0.09, d: 0.11, body: "#eab308", ribbon: "#dc2626", delay: 0.34 },
+        { cx:  0.12, cz: -0.22, w: 0.13, h: 0.11, d: 0.12, body: "#ec4899", ribbon: "#fef08a", delay: 0.48 },
+        { cx: -0.20, cz: -0.18, w: 0.11, h: 0.10, d: 0.11, body: "#10b981", ribbon: "#fde047", delay: 0.60 }
+      ];
+
+      boxConfigs.forEach((box) => {
+        const pts = [];
+        const nx = 5, ny = 4, nz = 5;
+        for (let ix = 0; ix <= nx; ix++) {
+          for (let iy = 0; iy <= ny; iy++) {
+            for (let iz = 0; iz <= nz; iz++) {
+              if (ix !== 0 && ix !== nx && iy !== 0 && iy !== ny && iz !== 0 && iz !== nz) continue;
+              const lx = (ix / nx - 0.5) * box.w;
+              const ly = (iy / ny) * box.h;
+              const lz = (iz / nz - 0.5) * box.d;
+              const isRibbon =
+                Math.abs(ix - nx / 2) <= 0.6 ||
+                Math.abs(iz - nz / 2) <= 0.6 ||
+                (iy === ny && Math.hypot(lx, lz) < 0.035);
+
+              pts.push({
+                x: box.cx + lx,
+                y: ly,
+                z: box.cz + lz,
+                isRibbon,
+                ch: isRibbon ? "+" : "#"
+              });
+            }
+          }
+        }
+        sceneData.gifts.push({ ...box, pts });
+      });
+    }
+
+    // --- 3. YÜKSEK DPI (RETINA) TUVAL & MOBİL DOKUNMATİK DÖNDÜRME ---
+    const canvas = document.getElementById("asciiCanvas");
+    const ctx = canvas.getContext("2d", { alpha: false });
+
+    let simTime = 0;
+    let lastTimestamp = null;
+    let userYawOffset = 0;
+    let yawVelocity = 0;
+    let isDragging = false;
+    let dragLastX = 0;
+    let viewportW = window.innerWidth;
+    let viewportH = window.innerHeight;
+
+    function resizeCanvas() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+      viewportW = window.innerWidth;
+      viewportH = window.innerHeight;
+      canvas.width = Math.max(1, Math.floor(viewportW * dpr));
+      canvas.height = Math.max(1, Math.floor(viewportH * dpr));
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+
+    window.addEventListener("resize", resizeCanvas);
+    window.addEventListener("orientationchange", () => setTimeout(resizeCanvas, 100));
+
+    // Fare ile sürükleme
+    canvas.addEventListener("mousedown", (e) => {
+      isDragging = true;
+      dragLastX = e.clientX;
+      yawVelocity = 0;
+    });
+
+    window.addEventListener("mousemove", (e) => {
+      if (!isDragging) return;
+      const dx = e.clientX - dragLastX;
+      dragLastX = e.clientX;
+      yawVelocity = dx * 0.009;
+      userYawOffset += yawVelocity;
+    });
+
+    window.addEventListener("mouseup", () => {
+      isDragging = false;
+    });
+
+    // Dokunmatik (mobil) parmak sürükleme + hafif atalet
+    canvas.addEventListener("touchstart", (e) => {
+      if (e.touches.length === 1) {
+        isDragging = true;
+        dragLastX = e.touches[0].clientX;
+        yawVelocity = 0;
+      }
+    }, { passive: true });
+
+    canvas.addEventListener("touchmove", (e) => {
+      if (!isDragging || e.touches.length !== 1) return;
+      const dx = e.touches[0].clientX - dragLastX;
+      dragLastX = e.touches[0].clientX;
+      yawVelocity = dx * 0.011;
+      userYawOffset += yawVelocity;
+    }, { passive: true });
+
+    canvas.addEventListener("touchend", () => {
+      isDragging = false;
+    }, { passive: true });
+
+    // --- 4. ANA ÇİZİM DÖNGÜSÜ (60 FPS) ---
+    function renderFrame(t) {
+      const width = viewportW;
+      const height = viewportH;
+      const isPortrait = height >= width;
+      const isCompact = width < 480;
+
+      // Derin siyah gece arka planı
+      ctx.fillStyle = "#03050a";
+      ctx.fillRect(0, 0, width, height);
+
+      // Ağaç arkasında çok hafif gece parıltısı
+      const bgGrad = ctx.createRadialGradient(
+        width * 0.5, height * 0.44, 10,
+        width * 0.5, height * 0.46, Math.max(width, height) * 0.62
+      );
+      bgGrad.addColorStop(0, "rgba(16, 42, 36, 0.24)");
+      bgGrad.addColorStop(0.55, "rgba(8, 14, 28, 0.12)");
+      bgGrad.addColorStop(1, "rgba(3, 5, 10, 0)");
+      ctx.fillStyle = bgGrad;
+      ctx.fillRect(0, 0, width, height);
+
+      // Telefon dikey ve yatay ekranlar için mükemmel oranlama
+      const treeTopY = isPortrait ? height * 0.14 : height * 0.12;
+      const treeBotY = isPortrait ? height * 0.74 : height * 0.75;
+      const treeHeightPx = treeBotY - treeTopY;
+      const maxHorizontalRadius = width * 0.41;
+      const radiusScale = Math.min(maxHorizontalRadius / 0.58, treeHeightPx * 0.88);
+      const centerX = width * 0.5;
+
+      const fontSize = isCompact
+        ? Math.max(8, Math.min(11, Math.round(treeHeightPx / 48)))
+        : Math.max(10, Math.min(13, Math.round(treeHeightPx / 45)));
+
+      ctx.font = `600 ${fontSize}px "JetBrains Mono", monospace`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+
+      const rot = t * 0.64 + userYawOffset;
+      const renderList = [];
+
+      function project3D(x, yNorm, z) {
+        const fov = 2.65;
+        const persp = fov / (fov + z * 0.70);
+        const sx = centerX + x * radiusScale * persp;
+        const sy = treeTopY + yNorm * treeHeightPx + z * radiusScale * 0.11;
+        return { sx, sy, z };
+      }
+
+      // 1) Gece yıldızları ve hafif kar ışıltıları
+      const starIntro = clamp(t * 1.6, 0, 1);
+      for (let i = 0; i < sceneData.stars.length; i++) {
+        const st = sceneData.stars[i];
+        const yWrapped = (st.ny + t * st.driftY) % 0.93;
+        const xWrapped = (st.nx + Math.sin(t * st.speed + st.phase) * st.sway + 1) % 1;
+        const twinkle = 0.42 + 0.58 * Math.sin(t * st.speed + st.phase);
+        const alpha = st.alpha * twinkle * starIntro;
+        if (alpha <= 0.04) continue;
+
+        ctx.fillStyle = st.isGold
+          ? `rgba(254, 240, 165, ${alpha.toFixed(3)})`
+          : `rgba(214, 230, 250, ${alpha.toFixed(3)})`;
+        ctx.fillText(st.char, xWrapped * width, yWrapped * height);
+      }
+
+      // 2) Zemin kar/yıldız örtüsü
+      const groundProg = easeOutCubic(ramp(t, ...TIMELINE.T_GROUND));
+      if (groundProg > 0) {
+        for (let i = 0; i < sceneData.ground.length; i++) {
+          const g = sceneData.ground[i];
+          if (g.appearThreshold > groundProg) continue;
+
+          const angle = g.a + rot * 0.25;
+          const x = Math.cos(angle) * g.r;
+          const z = Math.sin(angle) * g.r;
+          const proj = project3D(x, 1.015 + g.yOff, z);
+          const depthFade = clamp((z + 1.0) / 2.0, 0.2, 1.0);
+          const alpha = g.brightness * depthFade * groundProg * 0.65;
+
+          renderList.push({
+            z: z - 0.2,
+            sx: proj.sx,
+            sy: proj.sy,
+            ch: g.ch,
+            color: `rgba(175, 205, 235, ${alpha.toFixed(3)})`,
+            glow: null
+          });
+        }
+      }
+
+      // 3) Ağaç gövdesi
+      const trunkProg = easeOutCubic(ramp(t, ...TIMELINE.T_TRUNK));
+      if (trunkProg > 0) {
+        for (let i = 0; i < sceneData.trunk.length; i++) {
+          const tr = sceneData.trunk[i];
+          if (tr.h > trunkProg) continue;
+
+          const angle = tr.a + rot;
+          const x = Math.cos(angle) * tr.r;
+          const z = Math.sin(angle) * tr.r;
+          const yNorm = 1.01 - tr.h * 0.16;
+          const proj = project3D(x, yNorm, z);
+
+          const shade = clamp(0.45 + 0.55 * ((z + 0.08) / 0.16), 0.25, 1.0);
+          const rCol = Math.round((138 + tr.shadeOffset * 40) * shade);
+          const gCol = Math.round((86 + tr.shadeOffset * 25) * shade);
+          const bCol = Math.round((46 + tr.shadeOffset * 15) * shade);
+
+          renderList.push({
+            z,
+            sx: proj.sx,
+            sy: proj.sy,
+            ch: tr.ch,
+            color: `rgb(${rCol}, ${gCol}, ${bCol})`,
+            glow: null
+          });
+        }
+      }
+
+      // 4) 3 katmanlı 3D ağaç yaprakları
+      const treeProg = easeOutCubic(ramp(t, ...TIMELINE.T_TREE));
+      if (treeProg > 0) {
+        const visibleMinHq = 1.0 - treeProg;
+        for (let i = 0; i < sceneData.foliage.length; i++) {
+          const p = sceneData.foliage[i];
+          if (p.hq < visibleMinHq) continue;
+
+          const angle = p.a + rot;
+          const x = Math.cos(angle) * p.r;
+          const z = Math.sin(angle) * p.r;
+          const proj = project3D(x, p.hq, z);
+
+          const zNorm = clamp((z + 0.57) / 1.14, 0, 1);
+          const light = (0.32 + 0.68 * Math.pow(zNorm, 0.85)) * p.overlapDarken;
+          const hue = 136 + p.hueShift;
+          const sat = p.tipHighlight && zNorm > 0.65 ? 62 : 78;
+          let lum = p.tipHighlight && zNorm > 0.65
+            ? Math.round(48 + light * 26)
+            : Math.round(16 + light * 38);
+
+          if (p.hq - visibleMinHq < 0.03 && treeProg < 0.99) {
+            lum = Math.min(78, lum + 22);
+          }
+
+          renderList.push({
+            z,
+            sx: proj.sx,
+            sy: proj.sy,
+            ch: p.ch,
+            color: `hsl(${hue}, ${sat}%, ${lum}%)`,
+            glow: null
+          });
+        }
+      }
+
+      // 5) Altın spiral ışıklar
+      const lightsProg = easeOutCubic(ramp(t, ...TIMELINE.T_LIGHTS));
+      if (lightsProg > 0) {
+        for (let i = 0; i < sceneData.garland.length; i++) {
+          const gl = sceneData.garland[i];
+          if (gl.growProgress > lightsProg) continue;
+
+          const angle = gl.a + rot;
+          const x = Math.cos(angle) * gl.r;
+          const z = Math.sin(angle) * gl.r;
+          const proj = project3D(x, gl.hq, z);
+
+          const zNorm = clamp((z + 0.60) / 1.20, 0, 1);
+          const twinkle = 0.65 + 0.35 * Math.sin(t * 4.5 + gl.twinklePhase);
+          const alpha = (0.35 + 0.65 * zNorm) * twinkle;
+
+          renderList.push({
+            z: z + 0.02,
+            sx: proj.sx,
+            sy: proj.sy,
+            ch: gl.ch,
+            color: gl.warmth > 0.4
+              ? `rgba(255, 224, 120, ${alpha.toFixed(3)})`
+              : `rgba(255, 248, 214, ${alpha.toFixed(3)})`,
+            glow: zNorm > 0.58 ? "rgba(255, 210, 90, 0.72)" : null
+          });
+        }
+      }
+
+      // 6) Renkli süsler
+      const ornProg = ramp(t, ...TIMELINE.T_ORN);
+      if (ornProg > 0) {
+        for (let i = 0; i < sceneData.ornaments.length; i++) {
+          const orn = sceneData.ornaments[i];
+          if (orn.popTime > ornProg) continue;
+
+          const angle = orn.a + rot;
+          const x = Math.cos(angle) * orn.r;
+          const z = Math.sin(angle) * orn.r;
+          const proj = project3D(x, orn.hq, z);
+
+          const zNorm = clamp((z + 0.60) / 1.20, 0, 1);
+          if (zNorm < 0.22) continue;
+
+          const pulse = 0.78 + 0.22 * Math.sin(t * 3.8 + orn.pulsePhase);
+          renderList.push({
+            z: z + 0.03,
+            sx: proj.sx,
+            sy: proj.sy,
+            ch: orn.ch,
+            color: orn.palette.color,
+            glow: zNorm > 0.52 && pulse > 0.86 ? orn.palette.glow : null
+          });
+        }
+      }
+
+      // 7) Ağacın etrafındaki 3D kurdeleli hediye paketleri
+      const giftProg = ramp(t, ...TIMELINE.T_GIFT);
+      if (giftProg > 0) {
+        for (let b = 0; b < sceneData.gifts.length; b++) {
+          const box = sceneData.gifts[b];
+          const localP = easeOutBack(clamp((giftProg - box.delay) / 0.35, 0, 1));
+          if (localP <= 0.02) continue;
+
+          for (let i = 0; i < box.pts.length; i++) {
+            const pt = box.pts[i];
+            const bAngle = rot * 0.45;
+            const rx = pt.x * Math.cos(bAngle) - pt.z * Math.sin(bAngle);
+            const rz = pt.x * Math.sin(bAngle) + pt.z * Math.cos(bAngle);
+            const yNorm = 1.015 - pt.y * localP;
+            const proj = project3D(rx * localP, yNorm, rz * localP);
+
+            renderList.push({
+              z: rz + 0.05,
+              sx: proj.sx,
+              sy: proj.sy,
+              ch: pt.ch,
+              color: pt.isRibbon ? box.ribbon : box.body,
+              glow: pt.isRibbon ? "rgba(253, 224, 71, 0.45)" : null
+            });
+          }
+        }
+      }
+
+      // Derinlik sıralaması (arkadan öne)
+      renderList.sort((a, b) => a.z - b.z);
+
+      for (let i = 0; i < renderList.length; i++) {
+        const item = renderList[i];
+        if (item.glow) {
+          ctx.shadowColor = item.glow;
+          ctx.shadowBlur = 7;
+        } else if (ctx.shadowBlur !== 0) {
+          ctx.shadowBlur = 0;
+        }
+        ctx.fillStyle = item.color;
+        ctx.fillText(item.ch, item.sx, item.sy);
+      }
+      ctx.shadowBlur = 0;
+
+      // 8) Ağacın tepesindeki ışıl ışıl altın yıldız
+      const starProg = easeOutBack(ramp(t, ...TIMELINE.T_STAR));
+      if (starProg > 0) {
+        const starProj = project3D(0, -0.028, 0);
+        const sx = starProj.sx;
+        const sy = starProj.sy;
+        const starPulse = 0.88 + 0.12 * Math.sin(t * 5.0);
+
+        const haloR = (26 + 8 * Math.sin(t * 4.0)) * starProg;
+        const halo = ctx.createRadialGradient(sx, sy, 1, sx, sy, haloR);
+        halo.addColorStop(0, "rgba(255, 245, 180, 0.92)");
+        halo.addColorStop(0.4, "rgba(255, 200, 60, 0.45)");
+        halo.addColorStop(1, "rgba(255, 180, 30, 0)");
+        ctx.fillStyle = halo;
+        ctx.beginPath();
+        ctx.arc(sx, sy, haloR, 0, Math.PI * 2);
+        ctx.fill();
+
+        const rayChars = ["✦", "+", "·", "*"];
+        for (let rIdx = 0; rIdx < 8; rIdx++) {
+          const rayAng = (rIdx / 8) * Math.PI * 2 + t * 0.75;
+          for (let step = 1; step <= 3; step++) {
+            const dist = step * 8.0 * starProg * starPulse;
+            const rx = sx + Math.cos(rayAng) * dist;
+            const ry = sy + Math.sin(rayAng) * dist;
+            ctx.fillStyle = `rgba(255, 235, 140, ${(0.85 - step * 0.22).toFixed(2)})`;
+            ctx.fillText(rayChars[step % rayChars.length], rx, ry);
+          }
+        }
+
+        ctx.save();
+        ctx.font = `700 ${Math.round(fontSize * 1.95 * starProg)}px "JetBrains Mono", monospace`;
+        ctx.shadowColor = "#ffd700";
+        ctx.shadowBlur = 16;
+        ctx.fillStyle = "#fffbeb";
+        ctx.fillText("★", sx, sy);
+        ctx.restore();
+      }
+
+      // 9) Mobil uyumlu, taşma yapmayan parlak "CANIM BACIM SUMRU" mesajı
+      const textProg = ramp(t, ...TIMELINE.T_TEXT);
+      if (textProg > 0) {
+        const totalChars = GREETING_MAIN.length;
+        const shownChars = Math.min(totalChars, Math.floor(textProg * (totalChars + 1)));
+        const bannerY = Math.min(height * 0.84, treeBotY + height * 0.088);
+
+        // Ekran genişliğine göre taşmayı önleyen dinamik harf aralığı
+        const maxBannerWidth = width * 0.90;
+        const letterSpacing = Math.min(maxBannerWidth / (totalChars - 1), isCompact ? 18 : 26);
+        const bannerFontSize = Math.max(12, Math.min(22, Math.floor(letterSpacing * 0.92)));
+
+        const totalSpanWidth = (totalChars - 1) * letterSpacing;
+        const startX = width * 0.5 - totalSpanWidth / 2;
+
+        ctx.save();
+        ctx.font = `700 ${bannerFontSize}px "JetBrains Mono", monospace`;
+        ctx.textAlign = "center";
+
+        for (let i = 0; i < shownChars; i++) {
+          const ch = GREETING_MAIN[i];
+          if (ch === " ") continue;
+          const charX = startX + i * letterSpacing;
+          const isSumru = i >= 12;
+          const waveY = Math.sin(t * 3.2 + i * 0.45) * 1.6;
+
+          ctx.shadowColor = isSumru ? "rgba(255, 205, 70, 0.95)" : "rgba(255, 240, 190, 0.75)";
+          ctx.shadowBlur = isSumru ? 14 : 9;
+          ctx.fillStyle = isSumru ? "#fde047" : "#fefce8";
+          ctx.fillText(ch, charX, bannerY + waveY);
+        }
+        ctx.restore();
+      }
+
+      // 10) Alt sıcak kutlama notu
+      const subProg = ramp(t, ...TIMELINE.T_SUB);
+      if (subProg > 0) {
+        const subChars = Math.min(GREETING_SUB.length, Math.floor(subProg * (GREETING_SUB.length + 1)));
+        const subY = Math.min(height * 0.895, treeBotY + height * 0.135);
+        const subFontSize = isCompact ? Math.max(10, Math.floor(width / 35)) : 13;
+
+        ctx.save();
+        ctx.font = `500 ${subFontSize}px "JetBrains Mono", monospace`;
+        ctx.shadowColor = "rgba(52, 211, 153, 0.65)";
+        ctx.shadowBlur = 9;
+        ctx.fillStyle = "#a7f3d0";
+        ctx.fillText(GREETING_SUB.slice(0, subChars), width * 0.5, subY);
+        ctx.restore();
+      }
+    }
+
+    function animateLoop(timestamp) {
+      if (!lastTimestamp) lastTimestamp = timestamp;
+      const dt = Math.min((timestamp - lastTimestamp) / 1000, 0.1);
+      lastTimestamp = timestamp;
+
+      // Dokunma sonrası yumuşak sönümlenen dönüş ataleti
+      if (!isDragging && Math.abs(yawVelocity) > 0.0001) {
+        userYawOffset += yawVelocity;
+        yawVelocity *= 0.92;
+      }
+
+      simTime += dt;
+      if (simTime >= TIMELINE.T_LOOP) {
+        simTime = 0;
+      }
+
+      renderFrame(simTime);
+      requestAnimationFrame(animateLoop);
+    }
+
+    window.addEventListener("load", () => {
+      buildSceneData();
+      resizeCanvas();
+      requestAnimationFrame(animateLoop);
+    });
+  </script>
+</body>
+</html>
